@@ -17,6 +17,186 @@ import { rateLimitedFetch } from "../utils/rate-limit";
  * surfaces as its own entry rather than being dropped or nested. Non-object
  * values (strings, numbers, null) carry no descriptor and are discarded.
  */
+const LOGO_ENTITY_TYPES = new Set([
+  "organization",
+  "store",
+  "onlinestore",
+  "localbusiness",
+  "brand",
+  "corporation",
+]);
+
+const UNRESOLVED_TEMPLATE_RE = /\{width\}|%7bwidth%7d|\{\{|\}\}|\$\{/i;
+const DEFAULT_LOGO_FALLBACK_WIDTH = "400";
+
+function normalizeLogoUrl(
+  raw: unknown,
+  baseUrl: string,
+  options?: { resolveWidthPlaceholder?: boolean }
+): string | null {
+  if (typeof raw !== "string") return null;
+  let value = raw.trim().replace(/&amp;/gi, "&");
+  if (!value) return null;
+
+  if (/^(?:data|blob|javascript):/i.test(value)) return null;
+
+  if (UNRESOLVED_TEMPLATE_RE.test(value)) {
+    if (!options?.resolveWidthPlaceholder) return null;
+    value = value.replace(
+      /\{width\}|%7bwidth%7d/gi,
+      DEFAULT_LOGO_FALLBACK_WIDTH
+    );
+    if (UNRESOLVED_TEMPLATE_RE.test(value)) return null;
+  }
+
+  try {
+    if (value.startsWith("//")) {
+      value = `https:${value}`;
+    } else if (value.startsWith("/")) {
+      value = new URL(value, baseUrl).toString();
+    } else if (value.startsWith("http://")) {
+      value = `https://${value.slice("http://".length)}`;
+    }
+    const parsed = new URL(value);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return null;
+    }
+    if (parsed.protocol === "http:") {
+      parsed.protocol = "https:";
+    }
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+function hasLogoEntityType(rawType: unknown): boolean {
+  if (typeof rawType === "string") {
+    return LOGO_ENTITY_TYPES.has(rawType.toLowerCase());
+  }
+  if (Array.isArray(rawType)) {
+    return rawType.some(
+      (entry) =>
+        typeof entry === "string" && LOGO_ENTITY_TYPES.has(entry.toLowerCase())
+    );
+  }
+  return false;
+}
+
+function extractLogoValueFromNode(
+  node: Record<string, unknown>
+): string | null {
+  const logo = node.logo;
+  if (typeof logo === "string") return logo;
+  if (typeof logo === "object" && logo !== null && !Array.isArray(logo)) {
+    const obj = logo as Record<string, unknown>;
+    if (typeof obj.url === "string") return obj.url;
+    if (typeof obj.contentUrl === "string") return obj.contentUrl;
+  }
+  return null;
+}
+
+function extractJsonLdLogoUrl(
+  entries: readonly JsonLdEntry[] | undefined,
+  baseUrl: string
+): string | null {
+  if (!entries || entries.length === 0) return null;
+
+  const queue: unknown[] = [...entries];
+  let visited = 0;
+  const MAX_NODES = 100;
+
+  while (queue.length > 0 && visited < MAX_NODES) {
+    const current = queue.shift();
+    visited++;
+    if (Array.isArray(current)) {
+      queue.push(...current);
+      continue;
+    }
+    if (typeof current !== "object" || current === null) continue;
+    const node = current as Record<string, unknown>;
+
+    if (hasLogoEntityType(node["@type"])) {
+      const rawLogo = extractLogoValueFromNode(node);
+      const normalized = normalizeLogoUrl(rawLogo, baseUrl);
+      if (normalized) return normalized;
+    }
+
+    if (Array.isArray(node["@graph"])) {
+      queue.push(...node["@graph"]);
+    }
+  }
+
+  return null;
+}
+
+function extractHeaderLogoUrl(html: string, baseUrl: string): string | null {
+  const headerMatches = html.match(/<header\b[^>]*>[\s\S]*?<\/header>/gi);
+  if (!headerMatches) return null;
+
+  for (const headerHtml of headerMatches) {
+    const imgTags = headerHtml.match(/<img\b[^>]*>/gi) ?? [];
+    for (const tag of imgTags) {
+      if (!/\blogo\b/i.test(tag)) continue;
+      const srcMatch = tag.match(/(?<![\w-])src=["']([^"']+)["']/i);
+      const normalized = normalizeLogoUrl(srcMatch?.[1], baseUrl);
+      if (normalized) return normalized;
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Extracts and normalizes the store logo URL from homepage HTML, JSON-LD, and
+ * Open Graph metadata.
+ *
+ * Priority order:
+ * 1. JSON-LD `Organization` / `Store` / `Brand` `.logo` (most reliable on Shopify)
+ * 2. `<header>` `<img>` with a real `src=` attribute whose markup references `logo`
+ * 3. `og:image:secure_url` / `og:image`
+ * 4. First Shopify CDN `<img ... src=".../cdn/shop/...">` (excluding `data-src`
+ *    lazysizes templates containing `{width}`)
+ * 5. Last-resort resolution of a `{width}` Shopify CDN template (`{width}` → `400`)
+ */
+export function extractStoreLogoUrl(args: {
+  html: string;
+  baseUrl: string;
+  jsonLdEntries?: readonly JsonLdEntry[];
+  ogImage?: string | null;
+  ogImageSecureUrl?: string | null;
+}): string | null {
+  const { html, baseUrl, jsonLdEntries, ogImage, ogImageSecureUrl } = args;
+
+  const fromJsonLd = extractJsonLdLogoUrl(jsonLdEntries, baseUrl);
+  if (fromJsonLd) return fromJsonLd;
+
+  const fromHeader = extractHeaderLogoUrl(html, baseUrl);
+  if (fromHeader) return fromHeader;
+
+  const fromOg =
+    normalizeLogoUrl(ogImageSecureUrl, baseUrl) ||
+    normalizeLogoUrl(ogImage, baseUrl);
+  if (fromOg) return fromOg;
+
+  // Match genuine `src=` attributes only — never `data-src=` lazysizes templates.
+  for (const match of html.matchAll(
+    /<img\b[^>]*?(?<![\w-])src=["']([^"']*\/cdn\/shop\/[^"']+)["']/gi
+  )) {
+    const normalized = normalizeLogoUrl(match[1], baseUrl);
+    if (normalized) return normalized;
+  }
+
+  // Last resort: resolve a `{width}` lazysizes template so callers still get a
+  // fetchable image instead of a guaranteed 404 placeholder URL.
+  const templateMatch = html.match(
+    /<img\b[^>]*?(?:data-)?src=["']([^"']*\/cdn\/shop\/[^"']+)["']/i
+  );
+  return normalizeLogoUrl(templateMatch?.[1], baseUrl, {
+    resolveWidthPlaceholder: true,
+  });
+}
+
 export function toJsonLdEntries(values: readonly unknown[]): JsonLdEntry[] {
   return values
     .flatMap((entry) => (Array.isArray(entry) ? entry : [entry]))
@@ -107,7 +287,7 @@ function parseSeoFromHtml(html: string, url: string): EnhancedProductSeo {
   const jsonLdRaw =
     html
       .match(
-        /<script[^>]*type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/g
+        /<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi
       )
       ?.map((match) => match.replace(/^.*?>/, "").replace(/<\/script>$/i, ""))
       ?.map((json) => {
@@ -269,18 +449,6 @@ export async function getInfoForShop(
     ? myShopifySubdomainMatch[1]
     : null;
 
-  let logoUrl =
-    getPropertyMetaTag("og:image") || getPropertyMetaTag("og:image:secure_url");
-  if (!logoUrl) {
-    const logoMatch = html.match(
-      /<img[^>]+src=["']([^"']+\/cdn\/shop\/[^"']+)["']/
-    );
-    const matchedUrl = logoMatch?.[1];
-    logoUrl = matchedUrl ? matchedUrl.replace("http://", "https://") : null;
-  } else {
-    logoUrl = logoUrl.replace("http://", "https://");
-  }
-
   const socialLinks: Record<string, string> = {};
   const socialRegex =
     /<a[^>]+href=["']([^"']*(?:facebook|twitter|instagram|pinterest|youtube|linkedin|tiktok|vimeo)\.com[^"']*)["']/g;
@@ -426,6 +594,17 @@ export async function getInfoForShop(
   };
 
   const seo = parseSeoFromHtml(html, baseUrl);
+  // Reuse the blocks already parsed by parseSeoFromHtml: it tolerates
+  // malformed LD+JSON and its regex handles multi-line/nested blocks that
+  // a `[^<]+` character class would truncate.
+  const jsonLdData = toJsonLdEntries(seo.jsonLdRaw);
+  const logoUrl = extractStoreLogoUrl({
+    html,
+    baseUrl,
+    jsonLdEntries: jsonLdData,
+    ogImage: getPropertyMetaTag("og:image"),
+    ogImageSecureUrl: getPropertyMetaTag("og:image:secure_url"),
+  });
 
   const info: ShopInfo = {
     name: name || slug,
@@ -433,7 +612,7 @@ export async function getInfoForShop(
     slug,
     title: title || null,
     description: description || null,
-    logoUrl: logoUrl,
+    logoUrl,
     socialLinks,
     contactLinks,
     headerLinks,
@@ -441,10 +620,7 @@ export async function getInfoForShop(
       products: dedupeByNormalized(homePageProductLinks ?? []),
       collections: dedupeByNormalized(homePageCollectionLinks ?? []),
     },
-    // Reuse the blocks already parsed by parseSeoFromHtml: it tolerates
-    // malformed LD+JSON and its regex handles multi-line/nested blocks that
-    // a `[^<]+` character class would truncate.
-    jsonLdData: toJsonLdEntries(seo.jsonLdRaw),
+    jsonLdData,
     seo,
     techProvider: {
       name: shopifyWalletId ? "shopify" : "",
