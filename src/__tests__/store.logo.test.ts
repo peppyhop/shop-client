@@ -1,9 +1,4 @@
 import { extractStoreLogoUrl } from "../client/get-info";
-import { createShopOperations } from "../store";
-
-jest.mock("../utils/detect-country", () => ({
-  detectShopCountry: jest.fn(async () => ({ country: "IN", currencyCode: "INR" })),
-}));
 
 describe("extractStoreLogoUrl", () => {
   const baseUrl = "https://mlada.in/";
@@ -123,52 +118,5 @@ describe("extractStoreLogoUrl", () => {
         baseUrl,
       })
     ).toBeNull();
-  });
-
-  test("end-to-end ShopOperations.info picks JSON-LD logo over lazysizes data-src", async () => {
-    const html = `
-      <html>
-        <head>
-          <meta name="shopify-digital-wallet" content="/72494547231/digital_wallets/dialog">
-          <script type="application/ld+json">
-            {
-              "@context": "https://schema.org",
-              "@type": "Organization",
-              "name": "Mlada",
-              "logo": "https://mlada.in/cdn/shop/files/Mlada_website_header.png?width=476"
-            }
-          </script>
-        </head>
-        <body>
-          <img data-src="//mlada.in/cdn/shop/files/1792160185_0_{width}x.jpg?v=1" />
-        </body>
-      </html>
-    `;
-
-    const prevFetch = global.fetch;
-    global.fetch = jest.fn().mockResolvedValue({
-      ok: true,
-      url: "https://mlada.in/",
-      text: async () => html,
-    }) as unknown as typeof fetch;
-
-    try {
-      const ops = createShopOperations({
-        baseUrl: "https://mlada.in/",
-        storeDomain: "https://mlada.in/",
-        validateProductExists: async () => true,
-        validateCollectionExists: async () => true,
-        validateLinksInBatches: async <T>(items: T[]) => items,
-        handleFetchError: (error: unknown) => {
-          throw error as Error;
-        },
-      });
-      const info = await ops.info();
-      expect(info.logoUrl).toBe(
-        "https://mlada.in/cdn/shop/files/Mlada_website_header.png?width=476"
-      );
-    } finally {
-      global.fetch = prevFetch;
-    }
   });
 });

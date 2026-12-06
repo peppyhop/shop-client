@@ -95,4 +95,34 @@ describe("ShopOperations.info parsing", () => {
       "/123456/digital_wallets/dialog"
     );
   });
+
+  test("prefers Organization.logo from JSON-LD over lazysizes data-src templates", async () => {
+    const mladaHtml = `
+      <meta name="shopify-digital-wallet" content="/72494547231/digital_wallets/dialog">
+      <script type="application/ld+json">
+        {"@context":"https://schema.org","@type":"Organization","name":"Mlada","logo":"https://mlada.in/cdn/shop/files/Mlada_website_header.png?width=476"}
+      </script>
+      <img data-src="//mlada.in/cdn/shop/files/1792160185_0_{width}x.jpg?v=1">
+    `;
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      text: async () => mladaHtml,
+    }) as unknown as typeof fetch;
+
+    const ops = createShopOperations({
+      baseUrl: "https://mlada.in/",
+      storeDomain: "https://mlada.in/",
+      validateProductExists: async () => true,
+      validateCollectionExists: async () => true,
+      validateLinksInBatches: async <T>(items: T[]) => items,
+      handleFetchError: (error: unknown) => {
+        throw error as Error;
+      },
+    });
+
+    const info = await ops.info();
+    expect(info.logoUrl).toBe(
+      "https://mlada.in/cdn/shop/files/Mlada_website_header.png?width=476"
+    );
+  });
 });

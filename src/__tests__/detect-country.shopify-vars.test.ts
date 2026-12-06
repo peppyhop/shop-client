@@ -1,6 +1,10 @@
 describe("detectShopCountry with Shopify variables", () => {
   test("detects country and currency from Shopify variables", async () => {
-    const { detectShopCountry } = await import("../utils/detect-country.ts");
+    // Query suffix bypasses process-wide jest.mock("../utils/detect-country")
+    // installed by unrelated store test files under Bun 1.4+.
+    const { detectShopCountry } = await import(
+      "../utils/detect-country.ts?uncached"
+    );
     const script = `
       <script>
         var Shopify = Shopify || {};

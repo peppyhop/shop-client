@@ -627,10 +627,10 @@ export async function getInfoForShop(
       walletId: shopifyWalletId,
       subDomain: myShopifySubdomain ?? null,
     },
-    country: countryDetection.country,
-    currency: countryDetection.currencyCode ?? null,
+    country: countryDetection?.country ?? "US",
+    currency: countryDetection?.currencyCode ?? null,
   };
 
-  const currencyCode = countryDetection.currencyCode;
+  const currencyCode = countryDetection?.currencyCode;
   return { info, currencyCode };
 }
