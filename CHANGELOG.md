@@ -1,3 +1,9 @@
+## [3.32.1](https://github.com/peppyhop/shop-client/compare/v3.32.0...v3.32.1) (2026-12-06)
+
+### Bug Fixes
+
+* **store:** prefer Organization.logo JSON-LD and avoid lazysizes {width} templates ([9bcbf0a](https://github.com/peppyhop/shop-client/commit/9bcbf0ad97778cead75331bf3e97e989adb1c00c))
+
 ## [3.32.0](https://github.com/peppyhop/shop-client/compare/v3.31.0...v3.32.0) (2026-08-18)
 
 ### Features
