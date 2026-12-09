@@ -28,6 +28,58 @@ const LOGO_ENTITY_TYPES = new Set([
 
 const UNRESOLVED_TEMPLATE_RE = /\{width\}|%7bwidth%7d|\{\{|\}\}|\$\{/i;
 const DEFAULT_LOGO_FALLBACK_WIDTH = "400";
+const MAX_LOGO_CANDIDATES_TO_PROBE = 6;
+const DEFAULT_LOGO_PROBE_TIMEOUT_MS = 4000;
+
+const TRANSPARENT_LOGO_ATTR_RE =
+  /(?:^|[\s_-])(?:transparent|inverse|inverted|white|light)(?:$|[\s_-])/i;
+const LOGO_TOKEN_RE = /(?:^|[^a-z0-9])logo(?:$|[^a-z0-9])/i;
+const EXCLUDED_LOGO_RE =
+  /\b(?:press|partner|payment|razorpay|stripe|paypal|visa|mastercard|amex|discover|shopify[-_]?pay|badge|award|as[-_]?seen|featured[-_]?in|media[-_]?logo|client[-_]?logo|footer[-_]?logo)\b/i;
+const SITE_LOGO_CLASS_OR_ID_RE =
+  /(?:^|\s)(?:(?:site|header|brand|navbar|nav|store|shop|main|primary)[-_]+(?:heading[-_]+)?logo(?:[-_][\w-]+)?|logo(?:[-_]+(?:image|img|heading|brand|primary|main|dark|default|desktop|mobile|transparent|white|inverted|inverse)(?:[-_][\w-]+)?)?)(?=\s|$)/i;
+
+function getAttrValue(tag: string, attr: string): string {
+  const regex = new RegExp(`(?<![\\w-])${attr}=["']([^"']*)["']`, "i");
+  return tag.match(regex)?.[1] ?? "";
+}
+
+function isVariantLogoTag(tag: string): boolean {
+  const classAttr = getAttrValue(tag, "class");
+  const idAttr = getAttrValue(tag, "id");
+  return (
+    TRANSPARENT_LOGO_ATTR_RE.test(classAttr) ||
+    TRANSPARENT_LOGO_ATTR_RE.test(idAttr)
+  );
+}
+
+function isExcludedLogoTag(tag: string): boolean {
+  const classAttr = getAttrValue(tag, "class");
+  const idAttr = getAttrValue(tag, "id");
+  const altAttr = getAttrValue(tag, "alt");
+  const srcAttr = getAttrValue(tag, "src");
+  return (
+    EXCLUDED_LOGO_RE.test(classAttr) ||
+    EXCLUDED_LOGO_RE.test(idAttr) ||
+    EXCLUDED_LOGO_RE.test(altAttr) ||
+    EXCLUDED_LOGO_RE.test(srcAttr)
+  );
+}
+
+function extractImgLogoSrc(tag: string, baseUrl: string): string | null {
+  const src = getAttrValue(tag, "src");
+  const normalizedSrc = normalizeLogoUrl(src, baseUrl);
+  if (normalizedSrc) return normalizedSrc;
+
+  const srcset = getAttrValue(tag, "srcset");
+  if (srcset) {
+    const firstEntry = srcset.split(",")[0]?.trim().split(/\s+/)[0];
+    const normalizedSrcset = normalizeLogoUrl(firstEntry, baseUrl);
+    if (normalizedSrcset) return normalizedSrcset;
+  }
+
+  return null;
+}
 
 function normalizeLogoUrl(
   raw: unknown,
@@ -96,12 +148,13 @@ function extractLogoValueFromNode(
   return null;
 }
 
-function extractJsonLdLogoUrl(
+function extractJsonLdLogoUrls(
   entries: readonly JsonLdEntry[] | undefined,
   baseUrl: string
-): string | null {
-  if (!entries || entries.length === 0) return null;
+): string[] {
+  if (!entries || entries.length === 0) return [];
 
+  const results: string[] = [];
   const queue: unknown[] = [...entries];
   let visited = 0;
   const MAX_NODES = 100;
@@ -119,7 +172,15 @@ function extractJsonLdLogoUrl(
     if (hasLogoEntityType(node["@type"])) {
       const rawLogo = extractLogoValueFromNode(node);
       const normalized = normalizeLogoUrl(rawLogo, baseUrl);
-      if (normalized) return normalized;
+      if (normalized) results.push(normalized);
+    }
+
+    if (
+      typeof node.publisher === "object" &&
+      node.publisher !== null &&
+      !Array.isArray(node.publisher)
+    ) {
+      queue.push(node.publisher);
     }
 
     if (Array.isArray(node["@graph"])) {
@@ -127,74 +188,282 @@ function extractJsonLdLogoUrl(
     }
   }
 
-  return null;
+  return results;
 }
 
-function extractHeaderLogoUrl(html: string, baseUrl: string): string | null {
+function extractHeaderLogoUrls(html: string, baseUrl: string): string[] {
   const headerMatches = html.match(/<header\b[^>]*>[\s\S]*?<\/header>/gi);
-  if (!headerMatches) return null;
+  if (!headerMatches) return [];
+
+  const primary: string[] = [];
+  const variants: string[] = [];
 
   for (const headerHtml of headerMatches) {
     const imgTags = headerHtml.match(/<img\b[^>]*>/gi) ?? [];
     for (const tag of imgTags) {
-      if (!/\blogo\b/i.test(tag)) continue;
-      const srcMatch = tag.match(/(?<![\w-])src=["']([^"']+)["']/i);
-      const normalized = normalizeLogoUrl(srcMatch?.[1], baseUrl);
-      if (normalized) return normalized;
+      if (!LOGO_TOKEN_RE.test(tag)) continue;
+      if (isExcludedLogoTag(tag)) continue;
+      const normalized = extractImgLogoSrc(tag, baseUrl);
+      if (!normalized) continue;
+      if (isVariantLogoTag(tag)) {
+        variants.push(normalized);
+      } else {
+        primary.push(normalized);
+      }
     }
   }
 
-  return null;
+  return [...primary, ...variants];
 }
 
-/**
- * Extracts and normalizes the store logo URL from homepage HTML, JSON-LD, and
- * Open Graph metadata.
- *
- * Priority order:
- * 1. JSON-LD `Organization` / `Store` / `Brand` `.logo` (most reliable on Shopify)
- * 2. `<header>` `<img>` with a real `src=` attribute whose markup references `logo`
- * 3. `og:image:secure_url` / `og:image`
- * 4. First Shopify CDN `<img ... src=".../cdn/shop/...">` (excluding `data-src`
- *    lazysizes templates containing `{width}`)
- * 5. Last-resort resolution of a `{width}` Shopify CDN template (`{width}` → `400`)
- */
-export function extractStoreLogoUrl(args: {
+function extractDocumentLogoUrls(html: string, baseUrl: string): string[] {
+  // Exclude <footer> (often contains partner/payment logos or white footer
+  // marks) before scanning for theme custom-element headers like `<x-header>`,
+  // `<store-header>`, or nested `<header>` sections.
+  const bodyHtml = html.replace(/<footer\b[^>]*>[\s\S]*?<\/footer>/gi, " ");
+
+  const primary: string[] = [];
+  const variants: string[] = [];
+
+  for (const match of bodyHtml.matchAll(/<img\b[^>]*>/gi)) {
+    const tag = match[0];
+    if (isExcludedLogoTag(tag)) continue;
+
+    const itemprop = getAttrValue(tag, "itemprop").trim().toLowerCase();
+    const classAttr = getAttrValue(tag, "class");
+    const idAttr = getAttrValue(tag, "id");
+    const isStructuralLogo =
+      itemprop === "logo" ||
+      SITE_LOGO_CLASS_OR_ID_RE.test(classAttr) ||
+      SITE_LOGO_CLASS_OR_ID_RE.test(idAttr);
+
+    if (!isStructuralLogo) continue;
+
+    const normalized = extractImgLogoSrc(tag, baseUrl);
+    if (!normalized) continue;
+
+    if (isVariantLogoTag(tag)) {
+      variants.push(normalized);
+    } else {
+      primary.push(normalized);
+    }
+  }
+
+  return [...primary, ...variants];
+}
+
+function extractLinkIconUrls(html: string, baseUrl: string): string[] {
+  const touchIcons: string[] = [];
+  const otherIcons: string[] = [];
+
+  for (const match of html.matchAll(/<link\b[^>]*>/gi)) {
+    const tag = match[0];
+    const rel = getAttrValue(tag, "rel").toLowerCase();
+    if (!rel) continue;
+
+    const isTouchIcon = /\bapple-touch-icon(?:-precomposed)?\b/.test(rel);
+    const isIcon = !isTouchIcon && /\bicon\b/.test(rel);
+    if (!isTouchIcon && !isIcon) continue;
+
+    const normalized = normalizeLogoUrl(getAttrValue(tag, "href"), baseUrl);
+    if (!normalized) continue;
+
+    if (isTouchIcon) {
+      touchIcons.push(normalized);
+    } else if (!/\.ico(?:$|\?)/i.test(normalized)) {
+      otherIcons.push(normalized);
+    }
+  }
+
+  return [...touchIcons, ...otherIcons];
+}
+
+export type ExtractStoreLogoArgs = {
   html: string;
   baseUrl: string;
   jsonLdEntries?: readonly JsonLdEntry[];
   ogImage?: string | null;
   ogImageSecureUrl?: string | null;
-}): string | null {
+};
+
+/**
+ * Collects an ordered, deduplicated list of candidate store logo URLs from
+ * homepage HTML, JSON-LD, Open Graph metadata, and icon links.
+ *
+ * Priority order:
+ * 1. JSON-LD `Organization` / `Store` / `OnlineStore` / `Brand` `.logo`
+ * 2. `<header>` `<img>` whose markup references `logo` (primary before transparent/white variants)
+ * 3. Non-`<header>` site-logo `<img>` (`itemprop="logo"`, `header__logo-image`, `logo__image`, etc.)
+ * 4. `og:image:secure_url` / `og:image`
+ * 5. `<link rel="apple-touch-icon">` / non-`.ico` `<link rel="icon">`
+ * 6. Real Shopify CDN `<img src=".../cdn/shop/...">` (excluding `data-src` templates)
+ * 7. Last-resort resolution of a `{width}` Shopify CDN template (`{width}` → `400`)
+ */
+export function extractStoreLogoCandidates(
+  args: ExtractStoreLogoArgs
+): string[] {
   const { html, baseUrl, jsonLdEntries, ogImage, ogImageSecureUrl } = args;
 
-  const fromJsonLd = extractJsonLdLogoUrl(jsonLdEntries, baseUrl);
-  if (fromJsonLd) return fromJsonLd;
+  const candidates: string[] = [];
+  const seen = new Set<string>();
+  const add = (url: string | null | undefined) => {
+    if (!url || seen.has(url)) return;
+    seen.add(url);
+    candidates.push(url);
+  };
 
-  const fromHeader = extractHeaderLogoUrl(html, baseUrl);
-  if (fromHeader) return fromHeader;
-
-  const fromOg =
-    normalizeLogoUrl(ogImageSecureUrl, baseUrl) ||
-    normalizeLogoUrl(ogImage, baseUrl);
-  if (fromOg) return fromOg;
-
-  // Match genuine `src=` attributes only — never `data-src=` lazysizes templates.
-  for (const match of html.matchAll(
-    /<img\b[^>]*?(?<![\w-])src=["']([^"']*\/cdn\/shop\/[^"']+)["']/gi
-  )) {
-    const normalized = normalizeLogoUrl(match[1], baseUrl);
-    if (normalized) return normalized;
+  for (const url of extractJsonLdLogoUrls(jsonLdEntries, baseUrl)) {
+    add(url);
   }
 
-  // Last resort: resolve a `{width}` lazysizes template so callers still get a
-  // fetchable image instead of a guaranteed 404 placeholder URL.
-  const templateMatch = html.match(
-    /<img\b[^>]*?(?:data-)?src=["']([^"']*\/cdn\/shop\/[^"']+)["']/i
+  for (const url of extractHeaderLogoUrls(html, baseUrl)) {
+    add(url);
+  }
+
+  for (const url of extractDocumentLogoUrls(html, baseUrl)) {
+    add(url);
+  }
+
+  add(normalizeLogoUrl(ogImageSecureUrl, baseUrl));
+  add(normalizeLogoUrl(ogImage, baseUrl));
+
+  for (const url of extractLinkIconUrls(html, baseUrl)) {
+    add(url);
+  }
+
+  // Match genuine `src=` attributes only — never `data-src=` lazysizes templates
+  // and never footer assets (often white-on-dark or payment badges).
+  const nonFooterHtml = html.replace(
+    /<footer\b[^>]*>[\s\S]*?<\/footer>/gi,
+    " "
   );
-  return normalizeLogoUrl(templateMatch?.[1], baseUrl, {
-    resolveWidthPlaceholder: true,
-  });
+  let cdnImgCount = 0;
+  for (const match of nonFooterHtml.matchAll(/<img\b[^>]*>/gi)) {
+    const tag = match[0];
+    if (isExcludedLogoTag(tag)) continue;
+    const src = getAttrValue(tag, "src");
+    if (!src.includes("/cdn/shop/")) continue;
+    const normalized = normalizeLogoUrl(src, baseUrl);
+    if (normalized) {
+      add(normalized);
+      cdnImgCount++;
+      if (cdnImgCount >= 3) break;
+    }
+  }
+
+  if (candidates.length === 0) {
+    // Last resort: resolve a `{width}` lazysizes template so callers still get a
+    // fetchable image instead of a guaranteed 404 placeholder URL.
+    const templateMatch = html.match(
+      /<img\b[^>]*?(?:data-)?src=["']([^"']*\/cdn\/shop\/[^"']+)["']/i
+    );
+    add(
+      normalizeLogoUrl(templateMatch?.[1], baseUrl, {
+        resolveWidthPlaceholder: true,
+      })
+    );
+  }
+
+  return candidates;
+}
+
+/**
+ * Extracts and normalizes the highest-priority store logo URL synchronously
+ * without network verification.
+ */
+export function extractStoreLogoUrl(args: ExtractStoreLogoArgs): string | null {
+  return extractStoreLogoCandidates(args)[0] ?? null;
+}
+
+type LogoProbeResult = "ok" | "invalid" | "inconclusive";
+
+function classifyLogoResponse(response: Response): LogoProbeResult {
+  if (!response.ok) {
+    if (response.status === 429 || response.status === 503) {
+      return "inconclusive";
+    }
+    return "invalid";
+  }
+
+  const contentType =
+    response.headers?.get?.("content-type")?.trim().toLowerCase() ?? "";
+  if (contentType && !contentType.startsWith("image/")) {
+    return "invalid";
+  }
+
+  return "ok";
+}
+
+async function probeLogoUrl(
+  url: string,
+  timeoutMs: number
+): Promise<LogoProbeResult> {
+  try {
+    const headResponse = await rateLimitedFetch(url, {
+      method: "HEAD",
+      redirect: "follow",
+      rateLimitClass: "store:logo",
+      timeoutMs,
+      retry: { maxRetries: 0 },
+    });
+
+    if (headResponse.status === 405 || headResponse.status === 501) {
+      const getResponse = await rateLimitedFetch(url, {
+        method: "GET",
+        redirect: "follow",
+        rateLimitClass: "store:logo",
+        timeoutMs,
+        retry: { maxRetries: 0 },
+      });
+      const result = classifyLogoResponse(getResponse);
+      getResponse.body?.cancel?.().catch(() => {});
+      return result;
+    }
+
+    return classifyLogoResponse(headResponse);
+  } catch {
+    return "inconclusive";
+  }
+}
+
+/**
+ * Resolves the best reachable store logo URL by probing ranked candidates in
+ * priority order and skipping dead (404 / non-image) URLs.
+ */
+export async function resolveStoreLogoUrl(
+  args: ExtractStoreLogoArgs,
+  options?: {
+    verify?: boolean;
+    maxCandidates?: number;
+    timeoutMs?: number;
+  }
+): Promise<string | null> {
+  const candidates = extractStoreLogoCandidates(args);
+  if (candidates.length === 0) return null;
+
+  if (options?.verify === false) {
+    return candidates[0] ?? null;
+  }
+
+  const maxCandidates = Math.max(
+    1,
+    options?.maxCandidates ?? MAX_LOGO_CANDIDATES_TO_PROBE
+  );
+  const timeoutMs = options?.timeoutMs ?? DEFAULT_LOGO_PROBE_TIMEOUT_MS;
+
+  let firstInconclusive: string | null = null;
+
+  for (const candidate of candidates.slice(0, maxCandidates)) {
+    const probe = await probeLogoUrl(candidate, timeoutMs);
+    if (probe === "ok") {
+      return candidate;
+    }
+    if (probe === "inconclusive" && firstInconclusive === null) {
+      firstInconclusive = candidate;
+    }
+  }
+
+  return firstInconclusive;
 }
 
 export function toJsonLdEntries(values: readonly unknown[]): JsonLdEntry[] {
@@ -387,7 +656,11 @@ type Args = {
  */
 export async function getInfoForShop(
   args: Args,
-  options?: { validateShowcase?: boolean; validationBatchSize?: number }
+  options?: {
+    validateShowcase?: boolean;
+    validationBatchSize?: number;
+    verifyLogo?: boolean;
+  }
 ): Promise<{ info: ShopInfo; currencyCode?: string }> {
   const {
     baseUrl,
@@ -598,13 +871,16 @@ export async function getInfoForShop(
   // malformed LD+JSON and its regex handles multi-line/nested blocks that
   // a `[^<]+` character class would truncate.
   const jsonLdData = toJsonLdEntries(seo.jsonLdRaw);
-  const logoUrl = extractStoreLogoUrl({
-    html,
-    baseUrl,
-    jsonLdEntries: jsonLdData,
-    ogImage: getPropertyMetaTag("og:image"),
-    ogImageSecureUrl: getPropertyMetaTag("og:image:secure_url"),
-  });
+  const logoUrl = await resolveStoreLogoUrl(
+    {
+      html,
+      baseUrl,
+      jsonLdEntries: jsonLdData,
+      ogImage: getPropertyMetaTag("og:image"),
+      ogImageSecureUrl: getPropertyMetaTag("og:image:secure_url"),
+    },
+    { verify: options?.verifyLogo !== false }
+  );
 
   const info: ShopInfo = {
     name: name || slug,

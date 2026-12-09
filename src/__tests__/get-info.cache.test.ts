@@ -29,7 +29,16 @@ describe("getInfo() caching and concurrency", () => {
     failureMode = "ok";
 
     // Assign via safe cast to avoid type mismatch with Bun's fetch (which has extra properties)
-    (globalThis as any).fetch = async (_input: RequestInfo | URL) => {
+    (globalThis as any).fetch = async (
+      _input: RequestInfo | URL,
+      init?: RequestInit
+    ) => {
+      if (init?.method === "HEAD") {
+        return new Response(null, {
+          status: 200,
+          headers: { "content-type": "image/png" },
+        });
+      }
       fetchCount += 1;
       if (delayMs > 0) {
         await new Promise((r) => setTimeout(r, delayMs));
@@ -152,7 +161,16 @@ describe("getInfo() caching and concurrency", () => {
     let callCount = 0;
     const htmlA = makeHtml("Forced A");
     const htmlB = makeHtml("Forced B");
-    (globalThis as any).fetch = async (_url: string | URL) => {
+    (globalThis as any).fetch = async (
+      _url: string | URL,
+      init?: RequestInit
+    ) => {
+      if (init?.method === "HEAD") {
+        return new Response(null, {
+          status: 200,
+          headers: { "content-type": "image/png" },
+        });
+      }
       callCount += 1;
       const html = callCount === 1 ? htmlA : htmlB;
       return new Response(html, { status: 200, headers: { "content-type": "text/html" } });
@@ -181,7 +199,16 @@ describe("getInfo() caching and concurrency", () => {
   test("dedupes concurrent normal and forced calls when cache is stale", async () => {
     const originalFetch = globalThis.fetch;
     let callCount = 0;
-    (globalThis as any).fetch = async (_url: string | URL) => {
+    (globalThis as any).fetch = async (
+      _url: string | URL,
+      init?: RequestInit
+    ) => {
+      if (init?.method === "HEAD") {
+        return new Response(null, {
+          status: 200,
+          headers: { "content-type": "image/png" },
+        });
+      }
       callCount += 1;
       const html = makeHtml(`Concurrent ${callCount}`);
       return new Response(html, { status: 200, headers: { "content-type": "text/html" } });

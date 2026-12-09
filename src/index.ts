@@ -652,6 +652,7 @@ export class ShopClient {
     force?: boolean;
     validateShowcase?: boolean;
     validationBatchSize?: number;
+    verifyLogo?: boolean;
   }): Promise<ShopInfo> {
     try {
       // If force is requested, clear local cache to bypass freshness check
@@ -690,6 +691,7 @@ export class ShopClient {
           {
             validateShowcase: options?.validateShowcase === true,
             validationBatchSize: options?.validationBatchSize,
+            verifyLogo: options?.verifyLogo,
           }
         );
         if (typeof currencyCode === "string") {
