@@ -1,3 +1,9 @@
+## [3.32.2](https://github.com/peppyhop/shop-client/compare/v3.32.1...v3.32.2) (2026-12-09)
+
+### Bug Fixes
+
+* **store:** rank and verify store logo candidates across JSON-LD and BEM headers ([009b127](https://github.com/peppyhop/shop-client/commit/009b127e6b6c658ff05f3566f35e687ed3149f04))
+
 ## [3.32.1](https://github.com/peppyhop/shop-client/compare/v3.32.0...v3.32.1) (2026-12-06)
 
 ### Bug Fixes
