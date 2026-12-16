@@ -1,3 +1,9 @@
+## [3.32.3](https://github.com/peppyhop/shop-client/compare/v3.32.2...v3.32.3) (2026-12-16)
+
+### Bug Fixes
+
+* **store:** parse *.myshopify.com subdomains and read property og:site_name/og:title ([392be0f](https://github.com/peppyhop/shop-client/commit/392be0fd10e61a430ee30d2e6667d6e0f8e65584))
+
 ## [3.32.2](https://github.com/peppyhop/shop-client/compare/v3.32.1...v3.32.2) (2026-12-09)
 
 ### Bug Fixes
