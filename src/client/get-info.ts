@@ -712,8 +712,13 @@ export async function getInfoForShop(
   };
 
   const name =
-    getMetaTag("og:site_name") ?? extractDomainWithoutSuffix(baseUrl);
-  const title = getMetaTag("og:title") ?? getMetaTag("twitter:title");
+    getPropertyMetaTag("og:site_name") ||
+    getMetaTag("og:site_name") ||
+    extractDomainWithoutSuffix(baseUrl);
+  const title =
+    getPropertyMetaTag("og:title") ||
+    getMetaTag("og:title") ||
+    getMetaTag("twitter:title");
   const description =
     getMetaTag("description") || getPropertyMetaTag("og:description");
 

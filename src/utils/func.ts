@@ -2,13 +2,13 @@ import { parse } from "tldts";
 import type { CurrencyCode } from "../types";
 
 export function extractDomainWithoutSuffix(domain: string) {
-  const parsedDomain = parse(domain);
+  const parsedDomain = parse(domain, { allowPrivateDomains: true });
   return parsedDomain.domainWithoutSuffix;
 }
 
 export function generateStoreSlug(domain: string): string {
   const input = new URL(domain);
-  const parsedDomain = parse(input.href);
+  const parsedDomain = parse(input.href, { allowPrivateDomains: true });
   const domainName =
     parsedDomain.domainWithoutSuffix ?? input.hostname.split(".")[0];
 
@@ -87,8 +87,8 @@ export function sanitizeDomain(
     if (!hostname.includes(".")) {
       throw new Error("sanitizeDomain: invalid domain (missing suffix)");
     }
-    const parsed = parse(hostname);
-    if (!parsed.publicSuffix || parsed.isIcann === false) {
+    const parsed = parse(hostname, { allowPrivateDomains: true });
+    if (!parsed.publicSuffix || (!parsed.isIcann && !parsed.isPrivate)) {
       // Require a valid public suffix (e.g., TLD); reject bare hostnames
       throw new Error("sanitizeDomain: invalid domain (missing suffix)");
     }
@@ -107,8 +107,8 @@ export function sanitizeDomain(
     if (!hostname.includes(".")) {
       throw new Error("sanitizeDomain: invalid domain (missing suffix)");
     }
-    const parsed = parse(hostname);
-    if (!parsed.publicSuffix || parsed.isIcann === false) {
+    const parsed = parse(hostname, { allowPrivateDomains: true });
+    if (!parsed.publicSuffix || (!parsed.isIcann && !parsed.isPrivate)) {
       throw new Error("sanitizeDomain: invalid domain (missing suffix)");
     }
     if (!stripWWW && hadWWW) {

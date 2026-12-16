@@ -159,9 +159,13 @@ export function createShopOperations(context: {
         };
 
         const name =
-          getMetaTag("og:site_name") ??
+          getPropertyMetaTag("og:site_name") ||
+          getMetaTag("og:site_name") ||
           extractDomainWithoutSuffix(context.baseUrl);
-        const title = getMetaTag("og:title") ?? getMetaTag("twitter:title");
+        const title =
+          getPropertyMetaTag("og:title") ||
+          getMetaTag("og:title") ||
+          getMetaTag("twitter:title");
 
         const description =
           getMetaTag("description") || getPropertyMetaTag("og:description");

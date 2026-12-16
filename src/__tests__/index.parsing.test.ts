@@ -46,4 +46,41 @@ describe("ShopClient.getInfo parsing", () => {
     expect(info.contactLinks.email).toBe("support@example.com");
     expect(info.contactLinks.contactPage).toBe("/pages/contact");
   });
+
+  test("extracts og:site_name and og:title from property meta tags and preserves myshopify subdomain", async () => {
+    const myshopifyHtml = `
+      <meta property="og:site_name" content="Kora Threads">
+      <meta property="og:title" content="Kora Threads Official">
+      <meta name="shopify-digital-wallet" content="/123456/digital_wallets/dialog">
+    `;
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      text: async () => myshopifyHtml,
+    }) as unknown as typeof fetch;
+
+    const shop = new ShopClient("https://kora-threads.myshopify.com");
+    const info = await shop.getInfo();
+
+    expect(info.name).toBe("Kora Threads");
+    expect(info.title).toBe("Kora Threads Official");
+    expect(info.slug).toBe("kora-threads");
+    expect(info.domain).toBe("kora-threads.myshopify.com");
+  });
+
+  test("falls back to myshopify subdomain instead of 'myshopify' when og:site_name is absent", async () => {
+    const minimalHtml = `
+      <meta name="shopify-digital-wallet" content="/123456/digital_wallets/dialog">
+    `;
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      text: async () => minimalHtml,
+    }) as unknown as typeof fetch;
+
+    const shop = new ShopClient("https://kora-threads.myshopify.com");
+    const info = await shop.getInfo();
+
+    expect(info.name).toBe("kora-threads");
+    expect(info.slug).toBe("kora-threads");
+    expect(info.domain).toBe("kora-threads.myshopify.com");
+  });
 });

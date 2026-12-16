@@ -37,10 +37,10 @@ describe("Utility Functions", () => {
 
     test("should generate slug from myshopify domain", () => {
       expect(generateStoreSlug("https://mystore.myshopify.com")).toBe(
-        "myshopify"
+        "mystore"
       );
       expect(generateStoreSlug("https://awesome-shop.myshopify.com")).toBe(
-        "myshopify"
+        "awesome-shop"
       );
     });
 
@@ -122,6 +122,12 @@ describe("Utility Functions", () => {
       expect(extractDomainWithoutSuffix("https://store.mycompany.co.uk")).toBe(
         "mycompany"
       );
+      expect(extractDomainWithoutSuffix("https://mystore.myshopify.com")).toBe(
+        "mystore"
+      );
+      expect(
+        extractDomainWithoutSuffix("https://awesome-shop.myshopify.com")
+      ).toBe("awesome-shop");
     });
   });
 
@@ -139,7 +145,7 @@ describe("Utility Functions", () => {
         handle: "my-awesome-product-123",
         storeDomain: "https://my-store.myshopify.com",
       });
-      expect(result).toBe("my-awesome-product-123-by-myshopify");
+      expect(result).toBe("my-awesome-product-123-by-my-store");
     });
 
     test("should work with different store domains", () => {
@@ -215,6 +221,15 @@ describe("Utility Functions", () => {
       );
       expect(sanitizeDomain("www.example.com/", { stripWWW: false })).toBe(
         "www.example.com"
+      );
+    });
+
+    test("preserves store subdomain for myshopify.com domains", () => {
+      expect(sanitizeDomain("https://mystore.myshopify.com/products")).toBe(
+        "mystore.myshopify.com"
+      );
+      expect(sanitizeDomain("awesome-shop.myshopify.com")).toBe(
+        "awesome-shop.myshopify.com"
       );
     });
 
