@@ -30,6 +30,10 @@
       "import": "./dist/store.mjs",
       "types": "./dist/store.d.ts"
     },
+    "./markets": {
+      "import": "./dist/markets.mjs",
+      "types": "./dist/markets.d.ts"
+    },
     "./rate-limit": {
       "import": "./dist/utils/rate-limit.mjs",
       "types": "./dist/utils/rate-limit.d.ts"

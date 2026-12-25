@@ -7,6 +7,7 @@ export default defineConfig({
     "src/collections.ts",
     "src/checkout.ts",
     "src/store.ts",
+    "src/markets.ts",
     "src/utils/rate-limit.ts",
     "src/utils/func.ts",
     "src/utils/detect-country.ts",

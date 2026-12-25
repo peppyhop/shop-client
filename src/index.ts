@@ -6,6 +6,8 @@ import type { CollectionOperations } from "./collections";
 import { createCollectionOperations } from "./collections";
 import { collectionsDto as dtoCollections } from "./dto/collections.dto";
 import { mapProductDto, mapProductsDto } from "./dto/products.mapped";
+import type { MarketsOperations } from "./markets";
+import { createMarketsOperations } from "./markets";
 import type { ProductOperations } from "./products";
 import { createProductOperations } from "./products";
 import type { OpenGraphMeta, ShopInfo, ShopOperations } from "./store";
@@ -78,6 +80,7 @@ export class ShopClient {
   public collections: CollectionOperations;
   public checkout: CheckoutOperations;
   public shopOperations: ShopOperations;
+  public markets: MarketsOperations;
 
   /**
    * Creates a new ShopClient instance for interacting with a Shopify store.
@@ -213,6 +216,7 @@ export class ShopClient {
     );
 
     this.checkout = createCheckoutOperations(this.baseUrl);
+    this.markets = createMarketsOperations(this.storeDomain);
   }
 
   /**
@@ -819,6 +823,25 @@ export class ShopClient {
 export { classifyProduct, generateSEOContent } from "./ai/enrich";
 export type { CheckoutOperations } from "./checkout";
 export type { CollectionOperations } from "./collections";
+export {
+  DEFAULT_MARKET_DEFINITIONS,
+  discoverStorefrontMarkets,
+  fetchCookieMarketProductsPage,
+  fetchLocalizedProductPrice,
+  fetchSubfolderProductsPage,
+  normalizeMarketPathPrefix,
+  parseStorefrontMarketsHtml,
+} from "./markets";
+export type {
+  DiscoveredStoreMarkets,
+  DiscoverMarketsOptions,
+  LocalizedProductPriceItem,
+  MarketDefinition,
+  MarketFetchOptions,
+  MarketMode,
+  MarketsOperations,
+  StoreMarketEntry,
+} from "./markets";
 // Export operation interfaces
 export type { ProductOperations } from "./products";
 export * as schemas from "./schemas";
