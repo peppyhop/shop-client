@@ -1,3 +1,9 @@
+## [3.33.0](https://github.com/peppyhop/shop-client/compare/v3.32.3...v3.33.0) (2026-12-25)
+
+### Features
+
+* **markets:** add Shopify Markets discovery and localized storefront pricing ([1d74f08](https://github.com/peppyhop/shop-client/commit/1d74f087fa0f98bf53cf0de881175a1342b548e7))
+
 ## [3.32.3](https://github.com/peppyhop/shop-client/compare/v3.32.2...v3.32.3) (2026-12-16)
 
 ### Bug Fixes
