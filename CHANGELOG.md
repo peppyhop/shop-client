@@ -1,3 +1,9 @@
+## [3.34.0](https://github.com/peppyhop/shop-client/compare/v3.33.0...v3.34.0) (2026-12-28)
+
+### Features
+
+* add Shopify /meta.json support for shipping countries, currency & catalog counts ([8289ab2](https://github.com/peppyhop/shop-client/commit/8289ab27d03600f2b2536951c36b520d72d2720a))
+
 ## [3.33.0](https://github.com/peppyhop/shop-client/compare/v3.32.3...v3.33.0) (2026-12-25)
 
 ### Features
