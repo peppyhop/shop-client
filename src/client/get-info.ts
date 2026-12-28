@@ -1,4 +1,5 @@
 import { unique } from "remeda";
+import { fetchShopifyMeta } from "../shopify-meta";
 import type { ShopInfo } from "../store";
 import type { EnhancedProductSeo, JsonLdEntry } from "../types";
 import { detectShopCountry } from "../utils/detect-country";
@@ -660,6 +661,8 @@ export async function getInfoForShop(
     validateShowcase?: boolean;
     validationBatchSize?: number;
     verifyLogo?: boolean;
+    /** When true, concurrently fetches `/meta.json` to populate `shipsToCountries`, `shipsWorldwide`, `publishedProductsCount`, and authoritative `currency`. */
+    includeMeta?: boolean;
   }
 ): Promise<{ info: ShopInfo; currencyCode?: string }> {
   const {
@@ -670,10 +673,15 @@ export async function getInfoForShop(
     validateLinksInBatches,
   } = args;
 
-  const response = await rateLimitedFetch(baseUrl, {
-    rateLimitClass: "store:info",
-    timeoutMs: 7000,
-  });
+  const [response, shopifyMeta] = await Promise.all([
+    rateLimitedFetch(baseUrl, {
+      rateLimitClass: "store:info",
+      timeoutMs: 7000,
+    }),
+    options?.includeMeta === true
+      ? fetchShopifyMeta(storeDomain)
+      : Promise.resolve(null),
+  ]);
   if (!response.ok) {
     throw new Error(`HTTP error! status: ${response.status}`);
   }
@@ -887,12 +895,15 @@ export async function getInfoForShop(
     { verify: options?.verifyLogo !== false }
   );
 
+  const resolvedCurrency =
+    shopifyMeta?.currency ?? countryDetection?.currencyCode ?? null;
+
   const info: ShopInfo = {
-    name: name || slug,
+    name: name || shopifyMeta?.name || slug,
     domain: sanitizeDomain(baseUrl),
     slug,
     title: title || null,
-    description: description || null,
+    description: description || shopifyMeta?.description || null,
     logoUrl,
     socialLinks,
     contactLinks,
@@ -909,9 +920,17 @@ export async function getInfoForShop(
       subDomain: myShopifySubdomain ?? null,
     },
     country: countryDetection?.country ?? "US",
-    currency: countryDetection?.currencyCode ?? null,
+    currency: resolvedCurrency,
+    ...(shopifyMeta
+      ? {
+          shipsToCountries: shopifyMeta.shipsToCountries,
+          shipsWorldwide: shopifyMeta.shipsWorldwide,
+          publishedProductsCount: shopifyMeta.publishedProductsCount,
+          publishedCollectionsCount: shopifyMeta.publishedCollectionsCount,
+        }
+      : {}),
   };
 
-  const currencyCode = countryDetection?.currencyCode;
+  const currencyCode = resolvedCurrency ?? undefined;
   return { info, currencyCode };
 }

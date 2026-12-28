@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { fetchShopifyMeta } from "./shopify-meta";
 
 /**
  * Shopify Markets discovery and merchant-native localized price fetchers for
@@ -69,6 +70,10 @@ export interface StoreMarketEntry {
 export interface DiscoveredStoreMarkets {
   baseCurrency: string;
   supportedCountries: string[];
+  /** Shipping country codes from Shopify `/meta.json` when available. */
+  shipsToCountries?: string[];
+  /** True when Shopify `/meta.json` `ships_to_countries` includes `*`. */
+  shipsWorldwide?: boolean;
   subfoldersByCountry: Record<string, string>;
   currenciesByCountry: Record<string, string>;
   markets: Record<string, StoreMarketEntry>;
@@ -395,20 +400,35 @@ export async function discoverStorefrontMarkets(
   const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const userAgent = options?.userAgent ?? DEFAULT_USER_AGENT;
 
-  const res = await fetcher(`https://${safeHost}/`, {
-    method: "GET",
-    headers: {
-      Accept: "text/html,application/xhtml+xml",
-      "User-Agent": userAgent,
-    },
-    signal: AbortSignal.timeout(timeoutMs),
-  });
+  const [res, shopifyMeta] = await Promise.all([
+    fetcher(`https://${safeHost}/`, {
+      method: "GET",
+      headers: {
+        Accept: "text/html,application/xhtml+xml",
+        "User-Agent": userAgent,
+      },
+      signal: AbortSignal.timeout(timeoutMs),
+    }),
+    fetchShopifyMeta(safeHost, {
+      timeoutMs: Math.min(timeoutMs, 5_000),
+      userAgent,
+      fetchImpl: fetcher,
+    }),
+  ]);
 
   if (!res.ok) {
     return {
       baseCurrency:
-        normalizeCurrencyCode(options?.fallbackBaseCurrency) ?? "USD",
-      supportedCountries: [],
+        shopifyMeta?.currency ??
+        normalizeCurrencyCode(options?.fallbackBaseCurrency) ??
+        "USD",
+      supportedCountries: shopifyMeta ? [...shopifyMeta.shipsToCountries] : [],
+      ...(shopifyMeta
+        ? {
+            shipsToCountries: shopifyMeta.shipsToCountries,
+            shipsWorldwide: shopifyMeta.shipsWorldwide,
+          }
+        : {}),
       subfoldersByCountry: {},
       currenciesByCountry: {},
       markets: {},
@@ -416,10 +436,26 @@ export async function discoverStorefrontMarkets(
   }
 
   const html = await res.text();
-  return parseStorefrontMarketsHtml(html, safeHost, {
-    fallbackBaseCurrency: options?.fallbackBaseCurrency,
+  const parsed = parseStorefrontMarketsHtml(html, safeHost, {
+    fallbackBaseCurrency:
+      shopifyMeta?.currency ?? options?.fallbackBaseCurrency,
     marketDefinitions: options?.marketDefinitions,
   });
+
+  if (!shopifyMeta) {
+    return parsed;
+  }
+
+  const mergedCountries = Array.from(
+    new Set([...parsed.supportedCountries, ...shopifyMeta.shipsToCountries])
+  ).sort();
+
+  return {
+    ...parsed,
+    supportedCountries: mergedCountries,
+    shipsToCountries: shopifyMeta.shipsToCountries,
+    shipsWorldwide: shopifyMeta.shipsWorldwide,
+  };
 }
 
 const subfolderVariantSchema = z.object({

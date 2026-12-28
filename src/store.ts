@@ -3,6 +3,12 @@ import {
   getSeoForUrl,
   toJsonLdEntries,
 } from "./client/get-info";
+import {
+  type FetchShopifyMetaOptions,
+  fetchShopifyMeta,
+  parseShopifyMeta,
+  type ShopifyMeta,
+} from "./shopify-meta";
 import type {
   CountryDetectionResult,
   CurrencyCode,
@@ -10,6 +16,13 @@ import type {
   JsonLdEntry,
 } from "./types";
 import { rateLimitedFetch } from "./utils/rate-limit";
+
+export {
+  type FetchShopifyMetaOptions,
+  fetchShopifyMeta,
+  parseShopifyMeta,
+  type ShopifyMeta,
+};
 
 /**
  * Store operations interface for managing store-related functionality.
@@ -19,6 +32,9 @@ export interface ShopOperations {
   info(): Promise<ShopInfo>;
   getSeo(): Promise<EnhancedProductSeo>;
   getMetaData(): Promise<OpenGraphMeta>;
+  getShopifyMeta(
+    options?: FetchShopifyMetaOptions
+  ): Promise<ShopifyMeta | null>;
   getJsonLd(): Promise<JsonLdEntry[] | undefined>;
   getHeaderLinks(): Promise<string[]>;
 }
@@ -54,6 +70,14 @@ export interface ShopInfo {
   };
   country: CountryDetectionResult["country"];
   currency: CurrencyCode | null;
+  /** Shipping country codes from Shopify `/meta.json` (when `includeMeta: true`). */
+  shipsToCountries?: string[];
+  /** True when `/meta.json` `ships_to_countries` includes `*` (when `includeMeta: true`). */
+  shipsWorldwide?: boolean;
+  /** Published product count from `/meta.json` (when `includeMeta: true`). */
+  publishedProductsCount?: number | null;
+  /** Published collection count from `/meta.json` (when `includeMeta: true`). */
+  publishedCollectionsCount?: number | null;
 }
 
 export type StoreInfoColumnsConfig<K extends keyof ShopInfo = keyof ShopInfo> =
@@ -507,6 +531,11 @@ export function createShopOperations(context: {
           context.baseUrl
         );
       }
+    },
+    getShopifyMeta: async (
+      options?: FetchShopifyMetaOptions
+    ): Promise<ShopifyMeta | null> => {
+      return await fetchShopifyMeta(context.storeDomain, options);
     },
   };
 }

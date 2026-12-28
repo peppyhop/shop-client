@@ -10,7 +10,13 @@ import type { MarketsOperations } from "./markets";
 import { createMarketsOperations } from "./markets";
 import type { ProductOperations } from "./products";
 import { createProductOperations } from "./products";
-import type { OpenGraphMeta, ShopInfo, ShopOperations } from "./store";
+import type {
+  FetchShopifyMetaOptions,
+  OpenGraphMeta,
+  ShopInfo,
+  ShopifyMeta,
+  ShopOperations,
+} from "./store";
 import { createShopOperations } from "./store";
 import type {
   Collection,
@@ -68,6 +74,9 @@ export class ShopClient {
   private metaCacheValue?: OpenGraphMeta;
   private metaCacheTimestamp?: number;
   private metaInFlight?: Promise<OpenGraphMeta>;
+  private shopifyMetaCacheValue?: ShopifyMeta | null;
+  private shopifyMetaCacheTimestamp?: number;
+  private shopifyMetaInFlight?: Promise<ShopifyMeta | null>;
   private productColumns: ProductColumnsConfig = {
     mode: "minimal",
     images: "minimal",
@@ -657,17 +666,20 @@ export class ShopClient {
     validateShowcase?: boolean;
     validationBatchSize?: number;
     verifyLogo?: boolean;
+    includeMeta?: boolean;
   }): Promise<ShopInfo> {
     try {
       // If force is requested, clear local cache to bypass freshness check
       if (options?.force === true) {
         this.clearInfoCache();
       }
-      // Return cached info if fresh
+      // Return cached info if fresh (unless caller asks for `/meta.json` fields not yet present)
       if (
         this.infoCacheValue &&
         this.infoCacheTimestamp !== undefined &&
-        Date.now() - this.infoCacheTimestamp < this.cacheExpiry
+        Date.now() - this.infoCacheTimestamp < this.cacheExpiry &&
+        (!options?.includeMeta ||
+          this.infoCacheValue.shipsToCountries !== undefined)
       ) {
         return this.infoCacheValue;
       }
@@ -696,6 +708,7 @@ export class ShopClient {
             validateShowcase: options?.validateShowcase === true,
             validationBatchSize: options?.validationBatchSize,
             verifyLogo: options?.verifyLogo,
+            includeMeta: options?.includeMeta === true,
           }
         );
         if (typeof currencyCode === "string") {
@@ -768,6 +781,43 @@ export class ShopClient {
         "fetching store metadata",
         this.baseUrl
       );
+    }
+  }
+
+  /**
+   * Fetch Shopify's public `/meta.json` metadata (`ships_to_countries`,
+   * `currency`, `name`, `published_products_count`, etc.) with TTL caching
+   * and in-flight deduplication. Degrades cleanly to `null` when unavailable.
+   */
+  async getShopifyMeta(
+    options?: FetchShopifyMetaOptions & { force?: boolean }
+  ): Promise<ShopifyMeta | null> {
+    if (options?.force === true) {
+      this.shopifyMetaCacheValue = undefined;
+      this.shopifyMetaCacheTimestamp = undefined;
+    }
+    if (
+      this.shopifyMetaCacheTimestamp !== undefined &&
+      Date.now() - this.shopifyMetaCacheTimestamp < this.cacheExpiry
+    ) {
+      return this.shopifyMetaCacheValue ?? null;
+    }
+    if (this.shopifyMetaInFlight) {
+      return await this.shopifyMetaInFlight;
+    }
+    this.shopifyMetaInFlight = (async () => {
+      const meta = await this.shopOperations.getShopifyMeta(options);
+      if (meta?.currency && !this.storeCurrency) {
+        this.storeCurrency = meta.currency;
+      }
+      this.shopifyMetaCacheValue = meta;
+      this.shopifyMetaCacheTimestamp = Date.now();
+      return meta;
+    })();
+    try {
+      return await this.shopifyMetaInFlight;
+    } finally {
+      this.shopifyMetaInFlight = undefined;
     }
   }
 
@@ -845,7 +895,17 @@ export type {
 // Export operation interfaces
 export type { ProductOperations } from "./products";
 export * as schemas from "./schemas";
-export type { OpenGraphMeta, ShopInfo, ShopOperations } from "./store";
+export {
+  fetchShopifyMeta,
+  parseShopifyMeta,
+} from "./store";
+export type {
+  FetchShopifyMetaOptions,
+  OpenGraphMeta,
+  ShopInfo,
+  ShopifyMeta,
+  ShopOperations,
+} from "./store";
 // Export selected types for external use (excluding Shopify-prefixed types)
 export type {
   Collection,
